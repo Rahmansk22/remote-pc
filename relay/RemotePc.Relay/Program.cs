@@ -27,12 +27,24 @@ app.MapPost("/pair/quick/{code}", async (string code, HttpContext context) =>
 
     using var reader = new StreamReader(context.Request.Body);
     var json = await reader.ReadToEndAsync();
-    if (string.IsNullOrWhiteSpace(json) || json.Length > 4096)
+    if (string.IsNullOrWhiteSpace(json) || json.Length > 16384)
     {
         return Results.BadRequest(new { error = "Invalid payload." });
     }
 
-    quickPairs[code] = (json, DateTimeOffset.UtcNow.AddMinutes(5));
+    var now = DateTimeOffset.UtcNow;
+    if (quickPairs.Count > 100)
+    {
+        foreach (var kvp in quickPairs)
+        {
+            if (kvp.Value.ExpiresAt <= now)
+            {
+                quickPairs.TryRemove(kvp.Key, out _);
+            }
+        }
+    }
+
+    quickPairs[code] = (json, now.AddMinutes(5));
     return Results.Ok(new { code });
 });
 
@@ -72,7 +84,13 @@ app.Map("/agent/connect", async (HttpContext context, RelayHub hub) =>
     using var socket = await context.WebSockets.AcceptWebSocketAsync();
     if (!hub.TryRegisterAgent(computerId, relaySecret, socket, out var error))
     {
-        await socket.CloseAsync(WebSocketCloseStatus.PolicyViolation, error ?? "Unauthorized", context.RequestAborted);
+        try
+        {
+            await socket.CloseAsync(WebSocketCloseStatus.PolicyViolation, error ?? "Unauthorized", context.RequestAborted);
+        }
+        catch
+        {
+        }
         return;
     }
 
@@ -111,7 +129,7 @@ app.MapMethods("/relay/{computerId}/{**rest}", ["GET", "POST"], async (
             pathAndQuery,
             headers,
             body,
-            TimeSpan.FromSeconds(25),
+            TimeSpan.FromSeconds(35),
             context.RequestAborted);
     }
     catch (OperationCanceledException)
@@ -130,7 +148,9 @@ app.MapMethods("/relay/{computerId}/{**rest}", ["GET", "POST"], async (
     {
         foreach (var kvp in response.Headers)
         {
-            if (kvp.Key.StartsWith("X-Screen-", StringComparison.OrdinalIgnoreCase))
+            if (kvp.Key.StartsWith("X-Screen-", StringComparison.OrdinalIgnoreCase) ||
+                kvp.Key.StartsWith("X-RPC-", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(kvp.Key, "Content-Disposition", StringComparison.OrdinalIgnoreCase))
             {
                 context.Response.Headers[kvp.Key] = kvp.Value;
             }
@@ -143,11 +163,34 @@ app.MapMethods("/relay/{computerId}/{**rest}", ["GET", "POST"], async (
         ? ct
         : "application/json";
 
-    var responseBytes = string.IsNullOrEmpty(response.BodyBase64)
-        ? Array.Empty<byte>()
-        : Convert.FromBase64String(response.BodyBase64);
+    byte[] responseBytes;
+    try
+    {
+        responseBytes = string.IsNullOrEmpty(response.BodyBase64)
+            ? Array.Empty<byte>()
+            : Convert.FromBase64String(response.BodyBase64);
+    }
+    catch (FormatException)
+    {
+        return Results.Json(
+            new { error = "Invalid binary payload from agent." },
+            statusCode: StatusCodes.Status502BadGateway);
+    }
 
-    context.Response.StatusCode = response.StatusCode ?? StatusCodes.Status200OK;
+    var statusCode = response.StatusCode ?? StatusCodes.Status200OK;
+    if (responseBytes.Length == 0)
+    {
+        if (!string.IsNullOrWhiteSpace(contentType) &&
+            statusCode != StatusCodes.Status204NoContent &&
+            statusCode != StatusCodes.Status304NotModified)
+        {
+            context.Response.ContentType = contentType;
+        }
+
+        return Results.StatusCode(statusCode);
+    }
+
+    context.Response.StatusCode = statusCode;
     return Results.Bytes(responseBytes, contentType: contentType);
 });
 

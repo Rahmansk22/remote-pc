@@ -97,7 +97,9 @@ public sealed class AgentCapabilitySettings
             }
 
             var json = File.ReadAllText(_settingsPath);
-            return JsonSerializer.Deserialize<AgentCapabilitiesSnapshot>(json)
+            return JsonSerializer.Deserialize<AgentCapabilitiesSnapshot>(
+                    json,
+                    new JsonSerializerOptions { PropertyNameCaseInsensitive = true })
                 ?? new AgentCapabilitiesSnapshot(false, false, false, false, false, false);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)

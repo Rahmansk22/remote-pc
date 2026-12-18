@@ -158,6 +158,60 @@ public sealed class UnifiedRemoteCapabilityTests
         }
     }
 
+    [TestMethod]
+    public void MediaAndInput_NativeInputStructSize_MatchesWin32()
+    {
+        var expectedSize = IntPtr.Size == 8 ? 40 : 28;
+        var mediaInputType = typeof(MediaControlService).GetNestedType(
+            "INPUT",
+            System.Reflection.BindingFlags.NonPublic);
+        var simInputType = typeof(InputSimulationService).GetNestedType(
+            "INPUT",
+            System.Reflection.BindingFlags.NonPublic);
+
+        Assert.IsNotNull(mediaInputType);
+        Assert.IsNotNull(simInputType);
+        Assert.AreEqual(expectedSize, System.Runtime.InteropServices.Marshal.SizeOf(mediaInputType));
+        Assert.AreEqual(expectedSize, System.Runtime.InteropServices.Marshal.SizeOf(simInputType));
+    }
+
+    [TestMethod]
+    public void AgentCapabilitySettings_LoadsCamelCaseJson()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), "rpc-cap-case-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var settingsPath = Path.Combine(tempDir, "capabilities.json");
+            File.WriteAllText(settingsPath, """{"input":true,"media":false,"files":true,"screen":true,"appsAndProcesses":false,"terminal":true}""");
+            var settings = new AgentCapabilitySettings(settingsPath);
+            Assert.IsTrue(settings.IsEnabled(RemoteCapability.Input));
+            Assert.IsFalse(settings.IsEnabled(RemoteCapability.Media));
+            Assert.IsTrue(settings.IsEnabled(RemoteCapability.Files));
+            Assert.IsTrue(settings.IsEnabled(RemoteCapability.Screen));
+            Assert.IsFalse(settings.IsEnabled(RemoteCapability.AppsAndProcesses));
+            Assert.IsTrue(settings.IsEnabled(RemoteCapability.Terminal));
+        }
+        finally
+        {
+            Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [TestMethod]
+    public void InputAndFileServices_HandleNullOrEmptyInputsGracefully()
+    {
+        var input = new InputSimulationService();
+        var inputResult = input.Execute(new InputCommand(null!));
+        Assert.IsFalse(inputResult.Accepted);
+
+        var files = new FileBrowserService();
+        Assert.IsFalse(files.CreateDirectory(null!, "folder").Accepted);
+        Assert.IsFalse(files.CreateDirectory("C:\\", null!).Accepted);
+        Assert.IsFalse(files.Rename(null!, "new.txt").Accepted);
+        Assert.IsFalse(files.Rename("C:\\test.txt", null!).Accepted);
+    }
+
     private static async Task<HttpResponseMessage> SendSignedAsync(
         HttpClient client,
         string deviceId,

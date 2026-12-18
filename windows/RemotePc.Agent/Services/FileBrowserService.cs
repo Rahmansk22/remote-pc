@@ -65,7 +65,7 @@ public sealed class FileBrowserService : IFileBrowserService
                     SizeBytes: 0,
                     LastModifiedUtc: new DateTimeOffset(subDir.LastWriteTimeUtc, TimeSpan.Zero)));
             }
-            catch (UnauthorizedAccessException)
+            catch (Exception ex) when (ex is UnauthorizedAccessException or IOException or System.Security.SecurityException)
             {
             }
         }
@@ -81,7 +81,7 @@ public sealed class FileBrowserService : IFileBrowserService
                     SizeBytes: file.Length,
                     LastModifiedUtc: new DateTimeOffset(file.LastWriteTimeUtc, TimeSpan.Zero)));
             }
-            catch (UnauthorizedAccessException)
+            catch (Exception ex) when (ex is UnauthorizedAccessException or IOException or System.Security.SecurityException)
             {
             }
         }
@@ -145,6 +145,11 @@ public sealed class FileBrowserService : IFileBrowserService
 
     public ActionResult CreateDirectory(string parentPath, string name)
     {
+        if (string.IsNullOrWhiteSpace(parentPath) || string.IsNullOrWhiteSpace(name))
+        {
+            return new ActionResult(false, "Parent path and folder name are required.");
+        }
+
         var fullParent = Path.GetFullPath(parentPath);
         if (!Directory.Exists(fullParent))
         {
@@ -166,6 +171,11 @@ public sealed class FileBrowserService : IFileBrowserService
 
     public ActionResult Rename(string path, string newName)
     {
+        if (string.IsNullOrWhiteSpace(path) || string.IsNullOrWhiteSpace(newName))
+        {
+            return new ActionResult(false, "Path and new name are required.");
+        }
+
         var fullPath = Path.GetFullPath(path);
         var safeName = Path.GetFileName(newName.Trim());
         if (string.IsNullOrWhiteSpace(safeName) ||

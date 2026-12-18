@@ -58,12 +58,18 @@ public sealed class MediaControlService : IMediaController
             new INPUT
             {
                 type = InputKeyboard,
-                ki = new KEYBDINPUT { wVk = vk, dwFlags = 0 }
+                U = new InputUnion
+                {
+                    ki = new KEYBDINPUT { wVk = vk, dwFlags = 0 }
+                }
             },
             new INPUT
             {
                 type = InputKeyboard,
-                ki = new KEYBDINPUT { wVk = vk, dwFlags = KeyEventKeyUp }
+                U = new InputUnion
+                {
+                    ki = new KEYBDINPUT { wVk = vk, dwFlags = KeyEventKeyUp }
+                }
             }
         };
 
@@ -126,9 +132,27 @@ public sealed class MediaControlService : IMediaController
     private struct INPUT
     {
         public int type;
+        public InputUnion U;
+    }
+
+    [StructLayout(LayoutKind.Explicit)]
+    private struct InputUnion
+    {
+        [FieldOffset(0)]
+        public MOUSEINPUT mi;
+        [FieldOffset(0)]
         public KEYBDINPUT ki;
-        private readonly long _padding1;
-        private readonly int _padding2;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MOUSEINPUT
+    {
+        public int dx;
+        public int dy;
+        public uint mouseData;
+        public uint dwFlags;
+        public uint time;
+        public IntPtr dwExtraInfo;
     }
 
     [StructLayout(LayoutKind.Sequential)]

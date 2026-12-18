@@ -60,6 +60,7 @@ public sealed class WindowsActionService : IWindowsActionExecutor
 
     private static ActionResult ExitWindows(uint action)
     {
+        TryEnableShutdownPrivilege();
         var reason = ShutdownReasonFlagUserDefined | ShutdownReasonMajorOther | ShutdownReasonMinorOther;
         if (ExitWindowsEx(action, reason))
         {
@@ -67,6 +68,39 @@ public sealed class WindowsActionService : IWindowsActionExecutor
         }
 
         return Failure("Power operation");
+    }
+
+    private static void TryEnableShutdownPrivilege()
+    {
+        const uint tokenAdjustPrivileges = 0x0020;
+        const uint tokenQuery = 0x0008;
+        const uint sePrivilegeEnabled = 0x00000002;
+
+        if (!OpenProcessToken(GetCurrentProcess(), tokenAdjustPrivileges | tokenQuery, out var tokenHandle))
+        {
+            return;
+        }
+
+        try
+        {
+            if (!LookupPrivilegeValue(null, "SeShutdownPrivilege", out var luid))
+            {
+                return;
+            }
+
+            var privileges = new TOKEN_PRIVILEGES
+            {
+                PrivilegeCount = 1,
+                Luid = luid,
+                Attributes = sePrivilegeEnabled
+            };
+
+            AdjustTokenPrivileges(tokenHandle, disableAllPrivileges: false, ref privileges, 0, IntPtr.Zero, IntPtr.Zero);
+        }
+        finally
+        {
+            CloseHandle(tokenHandle);
+        }
     }
 
     private static ActionResult Failure(string operation)
@@ -89,4 +123,44 @@ public sealed class WindowsActionService : IWindowsActionExecutor
     [DllImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool ExitWindowsEx(uint flags, uint reason);
+
+    [DllImport("kernel32.dll")]
+    private static extern IntPtr GetCurrentProcess();
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool CloseHandle(IntPtr hObject);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool OpenProcessToken(IntPtr processHandle, uint desiredAccess, out IntPtr tokenHandle);
+
+    [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool LookupPrivilegeValue(string? lpSystemName, string lpName, out LUID lpLuid);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool AdjustTokenPrivileges(
+        IntPtr tokenHandle,
+        [MarshalAs(UnmanagedType.Bool)] bool disableAllPrivileges,
+        ref TOKEN_PRIVILEGES newState,
+        uint bufferLength,
+        IntPtr previousState,
+        IntPtr returnLength);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct LUID
+    {
+        public uint LowPart;
+        public int HighPart;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct TOKEN_PRIVILEGES
+    {
+        public uint PrivilegeCount;
+        public LUID Luid;
+        public uint Attributes;
+    }
 }

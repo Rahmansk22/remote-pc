@@ -65,6 +65,7 @@ public sealed class InputSimulationService : IInputSimulator
         ["WIN"] = 0x5B,
         ["LWIN"] = 0x5B,
         ["CTRL"] = 0x11,
+        ["CONTROL"] = 0x11,
         ["ALT"] = 0x12,
         ["SHIFT"] = 0x10,
         ["CAPSLOCK"] = 0x14,
@@ -85,6 +86,11 @@ public sealed class InputSimulationService : IInputSimulator
 
     public ActionResult Execute(InputCommand command)
     {
+        if (string.IsNullOrWhiteSpace(command.Type))
+        {
+            return new ActionResult(false, "Input type is required.");
+        }
+
         return command.Type.ToLowerInvariant() switch
         {
             "move" => Move(command),
@@ -192,7 +198,7 @@ public sealed class InputSimulationService : IInputSimulator
         {
             foreach (var mod in command.Modifiers)
             {
-                if (TryResolveVirtualKey(mod.Trim(), out var modVk))
+                if (!string.IsNullOrWhiteSpace(mod) && TryResolveVirtualKey(mod.Trim(), out var modVk))
                 {
                     modVks.Add(modVk);
                 }

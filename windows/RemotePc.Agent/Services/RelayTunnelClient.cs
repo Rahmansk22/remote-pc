@@ -226,7 +226,16 @@ public sealed class RelayTunnelClient : IAsyncDisposable
                 continue;
             }
 
-            var envelope = JsonSerializer.Deserialize<RelayEnvelope>(ms.GetBuffer().AsSpan(0, (int)ms.Length));
+            RelayEnvelope? envelope;
+            try
+            {
+                envelope = JsonSerializer.Deserialize<RelayEnvelope>(ms.GetBuffer().AsSpan(0, (int)ms.Length));
+            }
+            catch (JsonException)
+            {
+                continue;
+            }
+
             if (envelope is null || envelope.Kind != "request")
             {
                 continue;
@@ -236,17 +245,23 @@ public sealed class RelayTunnelClient : IAsyncDisposable
             {
                 var responseEnvelope = await DispatchLocalAsync(envelope, cancellationToken);
                 var bytes = JsonSerializer.SerializeToUtf8Bytes(responseEnvelope);
-                await sendLock.WaitAsync(cancellationToken);
                 try
                 {
-                    if (socket.State == WebSocketState.Open)
+                    await sendLock.WaitAsync(cancellationToken);
+                    try
                     {
-                        await socket.SendAsync(bytes, WebSocketMessageType.Text, endOfMessage: true, cancellationToken);
+                        if (socket.State == WebSocketState.Open)
+                        {
+                            await socket.SendAsync(bytes, WebSocketMessageType.Text, endOfMessage: true, cancellationToken);
+                        }
+                    }
+                    finally
+                    {
+                        sendLock.Release();
                     }
                 }
-                finally
+                catch (Exception ex) when (ex is OperationCanceledException or WebSocketException or ObjectDisposedException)
                 {
-                    sendLock.Release();
                 }
             }, cancellationToken);
         }
@@ -260,7 +275,7 @@ public sealed class RelayTunnelClient : IAsyncDisposable
                 ? HttpMethod.Get
                 : HttpMethod.Post;
             var path = req.Path ?? "/";
-            var message = new HttpRequestMessage(method, path);
+            using var message = new HttpRequestMessage(method, path);
 
             if (method == HttpMethod.Post)
             {
@@ -268,7 +283,10 @@ public sealed class RelayTunnelClient : IAsyncDisposable
                     ? Array.Empty<byte>()
                     : Convert.FromBase64String(req.BodyBase64);
                 message.Content = new ByteArrayContent(bodyBytes);
-                if (req.Headers is not null && req.Headers.TryGetValue("Content-Type", out var contentType) && !string.IsNullOrWhiteSpace(contentType))
+                var contentType = req.Headers?
+                    .FirstOrDefault(kvp => kvp.Key.Equals("Content-Type", StringComparison.OrdinalIgnoreCase))
+                    .Value;
+                if (!string.IsNullOrWhiteSpace(contentType))
                 {
                     message.Content.Headers.TryAddWithoutValidation("Content-Type", contentType);
                 }
@@ -295,6 +313,11 @@ public sealed class RelayTunnelClient : IAsyncDisposable
             if (resp.Content.Headers.ContentType is not null)
             {
                 respHeaders["Content-Type"] = resp.Content.Headers.ContentType.ToString();
+            }
+
+            if (resp.Content.Headers.ContentDisposition is not null)
+            {
+                respHeaders["Content-Disposition"] = resp.Content.Headers.ContentDisposition.ToString();
             }
 
             foreach (var h in resp.Headers)
@@ -331,6 +354,7 @@ public sealed class RelayTunnelClient : IAsyncDisposable
         var builder = new UriBuilder(baseUri)
         {
             Scheme = wsScheme,
+            Port = baseUri.IsDefaultPort ? -1 : baseUri.Port,
             Path = baseUri.AbsolutePath.TrimEnd('/') + "/agent/connect",
             Query = $"computerId={Uri.EscapeDataString(computerId)}&secret={Uri.EscapeDataString(relaySecret)}"
         };

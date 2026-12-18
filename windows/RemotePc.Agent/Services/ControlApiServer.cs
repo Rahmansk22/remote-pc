@@ -550,7 +550,7 @@ public sealed class ControlApiServer : IAsyncDisposable
             context.Response.Headers["X-Screen-Height"] = frame.Height.ToString(CultureInfo.InvariantCulture);
             return Results.Bytes(frame.JpegBytes, "image/jpeg");
         }
-        catch (Exception ex) when (ex is InvalidOperationException or NotSupportedException)
+        catch (Exception ex) when (ex is InvalidOperationException or NotSupportedException or System.ComponentModel.Win32Exception)
         {
             return Results.Problem(ex.Message);
         }
