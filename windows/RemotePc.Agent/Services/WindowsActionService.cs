@@ -1,0 +1,92 @@
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+
+namespace RemotePc.Agent.Services;
+
+public enum LocalPowerAction
+{
+    Lock,
+    Sleep,
+    ShutDown,
+    Restart
+}
+
+public sealed record ActionResult(bool Accepted, string Message);
+
+public interface IWindowsActionExecutor
+{
+    ActionResult Execute(LocalPowerAction action);
+}
+
+public sealed class WindowsActionService : IWindowsActionExecutor
+{
+    private const uint ExitWindowsShutdown = 0x00000001;
+    private const uint ExitWindowsReboot = 0x00000002;
+    private const uint ShutdownReasonMajorOther = 0x00000000;
+    private const uint ShutdownReasonMinorOther = 0x00000000;
+    private const uint ShutdownReasonFlagUserDefined = 0x40000000;
+
+    public ActionResult Execute(LocalPowerAction action)
+    {
+        return action switch
+        {
+            LocalPowerAction.Lock => LockWorkstation(),
+            LocalPowerAction.Sleep => Sleep(),
+            LocalPowerAction.ShutDown => ExitWindows(ExitWindowsShutdown),
+            LocalPowerAction.Restart => ExitWindows(ExitWindowsReboot),
+            _ => throw new ArgumentOutOfRangeException(nameof(action), action, "Unsupported local action.")
+        };
+    }
+
+    private static ActionResult LockWorkstation()
+    {
+        if (LockWorkStation())
+        {
+            return new ActionResult(true, "Windows accepted the lock request.");
+        }
+
+        return Failure("Lock workstation");
+    }
+
+    private static ActionResult Sleep()
+    {
+        if (SetSuspendState(hibernate: false, forceCritical: false, disableWakeEvent: false))
+        {
+            return new ActionResult(true, "Windows accepted the sleep request.");
+        }
+
+        return Failure("Sleep");
+    }
+
+    private static ActionResult ExitWindows(uint action)
+    {
+        var reason = ShutdownReasonFlagUserDefined | ShutdownReasonMajorOther | ShutdownReasonMinorOther;
+        if (ExitWindowsEx(action, reason))
+        {
+            return new ActionResult(true, "Windows accepted the power request; completion is not confirmed.");
+        }
+
+        return Failure("Power operation");
+    }
+
+    private static ActionResult Failure(string operation)
+    {
+        var error = new Win32Exception(Marshal.GetLastWin32Error());
+        return new ActionResult(false, $"{operation} failed: {error.Message}");
+    }
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool LockWorkStation();
+
+    [DllImport("powrprof.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.U1)]
+    private static extern bool SetSuspendState(
+        [MarshalAs(UnmanagedType.U1)] bool hibernate,
+        [MarshalAs(UnmanagedType.U1)] bool forceCritical,
+        [MarshalAs(UnmanagedType.U1)] bool disableWakeEvent);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool ExitWindowsEx(uint flags, uint reason);
+}
